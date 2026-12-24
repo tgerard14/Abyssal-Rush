@@ -49,10 +49,18 @@
 
   canvas#gl-canvas, canvas#hud-canvas {
     position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
     inset: 0;
     width: 100%;
     height: 100%;
     display: block;
+  }
+
+  canvas#gl-canvas {
+    z-index: 1;
   }
 
   canvas#hud-canvas {
@@ -63,6 +71,10 @@
   /* Subtle damage / boost / sonar full-screen feedback */
   #screen-fx {
     position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
     inset: 0;
     pointer-events: none;
     z-index: 5;
@@ -73,6 +85,10 @@
 
   #boost-fx {
     position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
     inset: 0;
     pointer-events: none;
     z-index: 3;
@@ -84,6 +100,10 @@
   /* Airy cinematic title overlay — lets live ocean ecosystem shine behind */
   #title-overlay {
     position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
     inset: 0;
     z-index: 12;
     display: flex;
@@ -208,6 +228,10 @@
   /* Diegetic Frosted Corner HUD */
   #hud {
     position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
     inset: 0;
     z-index: 8;
     pointer-events: none;
@@ -416,6 +440,10 @@
   /* Summary & Pause Modals */
   .modal-overlay {
     position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
     inset: 0;
     z-index: 20;
     display: none;
@@ -750,9 +778,48 @@
     transform: translateX(-50%) translateY(0);
   }
 
+  #diag-badge {
+    display: none;
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    z-index: 95;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: rgba(28, 8, 12, 0.95);
+    border: 1px solid rgba(255, 95, 86, 0.68);
+    color: #ffd8d4;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    line-height: 1.45;
+    max-height: 42vh;
+    overflow: auto;
+    cursor: default;
+  }
+
+  #diag-bar {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+
+  #diag-text {
+    white-space: pre-wrap;
+    word-break: break-word;
+    cursor: text;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
   #webgl-error {
     display: none;
     position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
     inset: 0;
     z-index: 100;
     align-items: center;
@@ -776,6 +843,13 @@
   <canvas id="hud-canvas"></canvas>
   <div id="screen-fx"></div>
   <div id="toast"></div>
+  <div id="diag-badge">
+    <div id="diag-bar">
+      <button class="mini-btn" id="diag-copy" style="padding:3px 8px;font-size:9px;">COPY</button>
+      <button class="mini-btn" id="diag-hide" style="padding:3px 8px;font-size:9px;">HIDE</button>
+    </div>
+    <div id="diag-text"></div>
+  </div>
 
   <!-- Live Attract Title Overlay -->
   <div id="title-overlay">
@@ -979,7 +1053,7 @@
   "use strict";
 
   /* =========================================================================
-   * 1. Core Math, Column-Major Mat4 & Toast Helpers
+   * 1. Core Math, Column-Major Mat4, Diagnostics & Toast Helpers
    * ========================================================================= */
   const clamp = (v, min, max) => (v < min ? min : v > max ? max : v);
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -994,6 +1068,186 @@
     el.classList.add("show");
     clearTimeout(_toastTimer);
     _toastTimer = setTimeout(() => el.classList.remove("show"), 1900);
+  }
+
+  function showDiag(msg) {
+    const box = document.getElementById("diag-badge");
+    const txt = document.getElementById("diag-text");
+    if (!box || !txt) return;
+    txt.textContent = msg;
+    box.style.display = "block";
+    console.error("[ABYSSAL RUN]", msg);
+  }
+
+  (function initDiagButtons() {
+    const hide = document.getElementById("diag-hide");
+    const copy = document.getElementById("diag-copy");
+    if (hide) hide.onclick = () => { document.getElementById("diag-badge").style.display = "none"; };
+    if (copy) copy.onclick = () => {
+      const t = (document.getElementById("diag-text") || {}).textContent || "";
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(t).then(() => showToast("DIAGNOSTIC COPIED")).catch(() => {});
+      }
+    };
+  })();
+
+  function _stripShader(src) {
+    return String(src || "")
+      .replace(/^\uFEFF/, "")
+      .replace(/\r\n/g, "\n")
+      .replace(/\r/g, "\n")
+      .trim();
+  }
+
+  function _hexHead(src, n = 10) {
+    const out = [];
+    for (let i = 0; i < Math.min(n, src.length); i++) {
+      out.push(src.charCodeAt(i).toString(16).padStart(2, "0"));
+    }
+    return out.join(" ");
+  }
+
+  function _toES300(src, isFrag) {
+    let s = _stripShader(src);
+    if (isFrag) {
+      s = s.replace(/\bvarying\s+/g, "in ");
+      s = s.replace(/\btexture2D\s*\(/g, "texture(");
+      s = s.replace(/\bgl_FragColor\b/g, "_abFragOut");
+      return s;
+    }
+    s = s.replace(/\battribute\s+/g, "in ");
+    s = s.replace(/\bvarying\s+/g, "out ");
+    return s;
+  }
+
+  function _buildShaderPair(vsBody, fsBody, mode) {
+    const vsClean = _stripShader(vsBody);
+    const fsClean = _stripShader(fsBody);
+    if (mode === "es300-highp") {
+      return {
+        vs: "#version 300 es\nprecision highp float;\n" + _toES300(vsClean, false),
+        fs: "#version 300 es\nprecision highp float;\nout vec4 _abFragOut;\n" + _toES300(fsClean, true)
+      };
+    }
+    if (mode === "es300-medp") {
+      return {
+        vs: "#version 300 es\nprecision mediump float;\n" + _toES300(vsClean, false),
+        fs: "#version 300 es\nprecision mediump float;\nout vec4 _abFragOut;\n" + _toES300(fsClean, true)
+      };
+    }
+    if (mode === "es100-fs-highp") {
+      return {
+        vs: vsClean,
+        fs: "precision highp float;\n" + fsClean
+      };
+    }
+    if (mode === "es100-v100-highp") {
+      return {
+        vs: "#version 100\n" + vsClean,
+        fs: "#version 100\nprecision highp float;\n" + fsClean
+      };
+    }
+    if (mode === "es100-both-highp") {
+      return {
+        vs: "precision highp float;\n" + vsClean,
+        fs: "precision highp float;\n" + fsClean
+      };
+    }
+    if (mode === "es100-both-medp") {
+      return {
+        vs: "precision mediump float;\n" + vsClean,
+        fs: "precision mediump float;\n" + fsClean
+      };
+    }
+    if (mode === "es100-fs-medp") {
+      const vsPatch = vsClean.replace(/uniform\s+float\s+(uTime|uPhase)\s*;/g, "uniform mediump float $1;");
+      return {
+        vs: vsPatch,
+        fs: "precision mediump float;\n" + fsClean
+      };
+    }
+    return { vs: vsClean, fs: fsClean };
+  }
+
+  function _probeCompile(gl, type, src) {
+    const sh = gl.createShader(type);
+    if (!sh) return { ok: false, log: "createShader returned null", src };
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    const ok = !!gl.getShaderParameter(sh, gl.COMPILE_STATUS);
+    const log = ok ? "" : (gl.getShaderInfoLog(sh) || "compile failed");
+    return { sh, ok, log, src };
+  }
+
+  // Probes WebGL2 vs WebGL1 on a tiny throwaway canvas to find a context & shader mode
+  // that actually compiles, links, clears, and reads back non-zero pixels.
+  function _probeGLContext(ctxType, ctxOpts) {
+    const c = document.createElement("canvas");
+    c.width = 16;
+    c.height = 16;
+    let gl = null;
+    try {
+      gl = c.getContext(ctxType, ctxOpts);
+    } catch (_) {
+      gl = null;
+    }
+    if (!gl) return { ok: false, ctxType, gl: null, mode: null, clearSum: 0, glErr: -1, err: "no context" };
+
+    const isW2 = ctxType === "webgl2";
+    const modes = isW2
+      ? ["es300-highp", "es100-fs-highp", "es100-v100-highp", "es100-both-highp", "es300-medp", "es100-both-medp", "es100-fs-medp"]
+      : ["es100-fs-highp", "es100-v100-highp", "es100-both-highp", "es100-both-medp", "es100-fs-medp"];
+
+    const testVS = "attribute vec3 aPos;\nvarying vec2 vUv;\nvoid main() {\n  vUv = aPos.xy * 0.5 + 0.5;\n  gl_Position = vec4(aPos.xy, 0.0, 1.0);\n}";
+    const testFS = "varying vec2 vUv;\nvoid main() {\n  gl_FragColor = vec4(vUv, 0.5, 1.0);\n}";
+
+    let winMode = null;
+    let lastErr = "";
+    for (const mode of modes) {
+      const pair = _buildShaderPair(testVS, testFS, mode);
+      const vc = _probeCompile(gl, gl.VERTEX_SHADER, pair.vs);
+      const fc = _probeCompile(gl, gl.FRAGMENT_SHADER, pair.fs);
+      if (vc.ok && fc.ok) {
+        const prog = gl.createProgram();
+        gl.attachShader(prog, vc.sh);
+        gl.attachShader(prog, fc.sh);
+        gl.linkProgram(prog);
+        const linked = !!gl.getProgramParameter(prog, gl.LINK_STATUS);
+        const linkLog = linked ? "" : (gl.getProgramInfoLog(prog) || "link failed");
+        gl.deleteShader(vc.sh);
+        gl.deleteShader(fc.sh);
+        gl.deleteProgram(prog);
+        if (linked) { winMode = mode; break; }
+        lastErr = `${mode} LINK ${linkLog}`;
+      } else {
+        lastErr = `${mode} ${!vc.ok ? "VS " + vc.log : ""}${!fc.ok ? "FS " + fc.log : ""}`.trim();
+        if (vc.sh) gl.deleteShader(vc.sh);
+        if (fc.sh) gl.deleteShader(fc.sh);
+      }
+    }
+
+    for (let i = 0; i < 8; i++) { if (gl.getError() === gl.NO_ERROR) break; }
+    gl.viewport(0, 0, 16, 16);
+    gl.clearColor(0.02, 0.14, 0.24, 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    try { gl.finish(); } catch (_) {}
+    const glErr = gl.getError();
+    const px = new Uint8Array(4);
+    try { gl.readPixels(8, 8, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); } catch (_) {}
+    const clearSum = px[0] + px[1] + px[2];
+
+    const lose = gl.getExtension && gl.getExtension("WEBGL_lose_context");
+    if (lose && lose.loseContext) { try { lose.loseContext(); } catch (_) {} }
+
+    return {
+      ok: !!winMode && clearSum >= 12 && glErr === 0,
+      shaderOk: !!winMode,
+      ctxType,
+      mode: winMode,
+      clearSum,
+      glErr,
+      err: lastErr
+    };
   }
 
   function v3Norm(out, v) {
@@ -1185,11 +1439,14 @@
         mote: this._makeMoteSprite(64),
         bubble: this._makeBubbleSprite(64)
       };
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, null);
     }
 
     _uploadCanvas(canvas, repeat = true, mipmap = true) {
       const gl = this.gl;
       const tex = gl.createTexture();
+      gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
@@ -1478,12 +1735,28 @@
   }
 
   /* =========================================================================
-   * 3. ShaderLibrary — Strict GLSL ES 1.00 Photorealistic Shader Suite
+   * 3. ShaderLibrary — Dual-Target GLSL ES 3.00 / ES 1.00 Auto-Negotiating Suite
    * ========================================================================= */
   class ShaderLibrary {
-    constructor(gl) {
+    constructor(gl, isWebGL2, preferredMode) {
       this.gl = gl;
-      this._floatPrec = this._detectPrecision();
+      this.isWebGL2 = !!isWebGL2;
+      this.errors = [];
+      this.firstFailInfo = "";
+      this._hasHighp = this._detectHighp();
+
+      const allModes = this.isWebGL2
+        ? (this._hasHighp
+            ? ["es300-highp", "es100-fs-highp", "es100-v100-highp", "es100-both-highp", "es300-medp", "es100-both-medp", "es100-fs-medp"]
+            : ["es300-medp", "es100-both-medp", "es100-fs-medp"])
+        : (this._hasHighp
+            ? ["es100-fs-highp", "es100-v100-highp", "es100-both-highp", "es100-both-medp", "es100-fs-medp"]
+            : ["es100-both-medp", "es100-fs-medp"]);
+
+      this._modeCandidates = allModes;
+      this._shaderMode = (preferredMode && allModes.includes(preferredMode)) ? preferredMode : allModes[0];
+      this.activeMode = this._shaderMode;
+
       this.programs = {
         bg: this._buildBg(),
         rock: this._buildRock(),
@@ -1497,24 +1770,18 @@
       };
     }
 
-    // Detects actual highp support in BOTH stages via JS so VS & FS match identically
-    _detectPrecision() {
+    _detectHighp() {
       const gl = this.gl;
       try {
         const vs = gl.getShaderPrecisionFormat(gl.VERTEX_SHADER, gl.HIGH_FLOAT);
         const fs = gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT);
-        if (vs && fs && vs.precision > 0 && fs.precision > 0) {
-          return "precision highp float;";
-        }
-      } catch (_) {}
-      return "precision mediump float;";
+        return !!(vs && fs && vs.precision > 0 && fs.precision > 0);
+      } catch (_) {
+        return true;
+      }
     }
 
-    _precGLSL() {
-      return this._floatPrec;
-    }
-
-    // GLSL ES 1.00-safe inverse-transpose normal transform (replaces mat3(mat4))
+    // Inverse-transpose normal transform compatible with both ES 1.00 and ES 3.00
     _normalHelperGLSL() {
       return `
         vec3 xformNormal(mat4 m, vec3 n) {
@@ -1527,41 +1794,73 @@
       `;
     }
 
-    _compile(type, src) {
+    _linkRaw(name, vsSrc, fsSrc, attribOrder, mode) {
       const gl = this.gl;
-      const sh = gl.createShader(type);
-      gl.shaderSource(sh, src);
-      gl.compileShader(sh);
-      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-        console.error("GLSL error:", gl.getShaderInfoLog(sh), src);
+      const vc = _probeCompile(gl, gl.VERTEX_SHADER, vsSrc);
+      const fc = _probeCompile(gl, gl.FRAGMENT_SHADER, fsSrc);
+      if (!vc.ok || !fc.ok) {
+        let diagExtra = "";
+        if (!vc.ok && name === "bg" && !this.firstFailInfo) {
+          let readBack = "";
+          try { readBack = gl.getShaderSource(vc.sh) || ""; } catch (_) {}
+          this.firstFailInfo = `bgVS head=${JSON.stringify(readBack.slice(0, 42))} hex=[${_hexHead(readBack, 12)}]`;
+        }
+        if (vc.sh) gl.deleteShader(vc.sh);
+        if (fc.sh) gl.deleteShader(fc.sh);
+        return {
+          prog: null, u: {}, a: {}, valid: false, mode,
+          err: `${name}(${mode}): ${!vc.ok ? "VS " + vc.log.trim() + " " : ""}${!fc.ok ? "FS " + fc.log.trim() : ""}${diagExtra}`.trim()
+        };
       }
-      return sh;
-    }
 
-    _link(vs, fs) {
-      const gl = this.gl;
       const prog = gl.createProgram();
-      gl.attachShader(prog, this._compile(gl.VERTEX_SHADER, vs));
-      gl.attachShader(prog, this._compile(gl.FRAGMENT_SHADER, fs));
+      gl.attachShader(prog, vc.sh);
+      gl.attachShader(prog, fc.sh);
+      if (attribOrder) {
+        for (let i = 0; i < attribOrder.length; i++) {
+          gl.bindAttribLocation(prog, i, attribOrder[i]);
+        }
+      }
       gl.linkProgram(prog);
+      gl.deleteShader(vc.sh);
+      gl.deleteShader(fc.sh);
+
       const ok = !!gl.getProgramParameter(prog, gl.LINK_STATUS);
       if (!ok) {
-        console.error("Program link error:", gl.getProgramInfoLog(prog));
+        const log = gl.getProgramInfoLog(prog) || "link failed";
+        gl.deleteProgram(prog);
+        return { prog: null, u: {}, a: {}, valid: false, mode, err: `${name}(${mode}): LINK ${log.trim()}` };
       }
+
       const u = {}, a = {};
-      if (ok) {
-        const nu = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS);
-        for (let i = 0; i < nu; i++) {
-          const info = gl.getActiveUniform(prog, i);
-          if (info) u[info.name] = gl.getUniformLocation(prog, info.name);
-        }
-        const na = gl.getProgramParameter(prog, gl.ACTIVE_ATTRIBUTES);
-        for (let i = 0; i < na; i++) {
-          const info = gl.getActiveAttrib(prog, i);
-          if (info) a[info.name] = gl.getAttribLocation(prog, info.name);
-        }
+      const nu = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS);
+      for (let i = 0; i < nu; i++) {
+        const info = gl.getActiveUniform(prog, i);
+        if (info) u[info.name] = gl.getUniformLocation(prog, info.name);
       }
-      return { prog, u, a, valid: ok };
+      const na = gl.getProgramParameter(prog, gl.ACTIVE_ATTRIBUTES);
+      for (let i = 0; i < na; i++) {
+        const info = gl.getActiveAttrib(prog, i);
+        if (info) a[info.name] = gl.getAttribLocation(prog, info.name);
+      }
+      return { prog, u, a, valid: true, mode, err: "" };
+    }
+
+    _link(name, vsBody, fsBody, attribOrder) {
+      const order = [this._shaderMode, ...this._modeCandidates.filter((m) => m !== this._shaderMode)];
+      let lastRes = null;
+      for (const mode of order) {
+        const { vs, fs } = _buildShaderPair(vsBody, fsBody, mode);
+        const res = this._linkRaw(name, vs, fs, attribOrder, mode);
+        if (res.valid) {
+          this.activeMode = mode;
+          return res;
+        }
+        lastRes = res;
+      }
+      this.errors.push(lastRes.err);
+      console.error("Shader error:", lastRes.err);
+      return lastRes;
     }
 
     _commonOpticsGLSL() {
@@ -1595,7 +1894,7 @@
           return alb * vec3(1.0, 0.88, 0.66) * (ndl * att);
         }
 
-        // No divergent return before mipmapped texture2D (avoids ANGLE/HLSL X3570 error)
+        // No divergent return before mipmapped texture lookup (avoids ANGLE/HLSL X3570)
         float sampleCaustics(vec3 wp, float ny) {
           float fade = smoothstep(-0.15, 0.85, ny) * clamp(1.0 - uDepthNorm * 1.15, 0.0, 1.0);
           vec2 uv1 = wp.xz * 0.048 + vec2(uTime * 0.028, uTime * 0.019);
@@ -1614,13 +1913,13 @@
         vec3 applyBeerFog(vec3 col, vec3 wp) {
           float dist = length(wp - uCamPos);
           vec3 trans = exp(-dist * uFogDensity);
-          return mix(uFogColor, col, clamp(trans, 0.0, 1.0));
+          return mix(uFogColor, col, clamp(trans, vec3(0.0), vec3(1.0)));
         }
       `;
     }
 
     _buildBg() {
-      const vs = `${this._precGLSL()}
+      const vs = `
         attribute vec3 aPos;
         varying vec2 vUv;
         void main() {
@@ -1628,7 +1927,7 @@
           gl_Position = vec4(aPos.xy, 0.0, 1.0);
         }
       `;
-      const fs = `${this._precGLSL()}
+      const fs = `
         varying vec2 vUv;
         uniform float uTime;
         uniform float uDepthNorm;
@@ -1650,11 +1949,11 @@
           gl_FragColor = vec4(col, 1.0);
         }
       `;
-      return this._link(vs, fs);
+      return this._link("bg", vs, fs, ["aPos"]);
     }
 
     _buildRock() {
-      const vs = `${this._precGLSL()}
+      const vs = `
         ${this._normalHelperGLSL()}
         attribute vec3 aPos;
         attribute vec3 aNormal;
@@ -1670,7 +1969,7 @@
           gl_Position = uProjView * wp;
         }
       `;
-      const fs = `${this._precGLSL()}
+      const fs = `
         varying vec3 vWPos;
         varying vec3 vWNorm;
         uniform sampler2D uAlbedo;
@@ -1720,11 +2019,11 @@
           gl_FragColor = vec4(applyBeerFog(lit, vWPos), 1.0);
         }
       `;
-      return this._link(vs, fs);
+      return this._link("rock", vs, fs, ["aPos", "aNormal", "aUv"]);
     }
 
     _buildPBR() {
-      const vs = `${this._precGLSL()}
+      const vs = `
         ${this._normalHelperGLSL()}
         attribute vec3 aPos;
         attribute vec3 aNormal;
@@ -1742,7 +2041,7 @@
           gl_Position = uProjView * wp;
         }
       `;
-      const fs = `${this._precGLSL()}
+      const fs = `
         varying vec3 vWPos;
         varying vec3 vWNorm;
         varying vec2 vUv;
@@ -1783,11 +2082,11 @@
           gl_FragColor = vec4(applyBeerFog(lit, vWPos), outA);
         }
       `;
-      return this._link(vs, fs);
+      return this._link("pbr", vs, fs, ["aPos", "aNormal", "aUv"]);
     }
 
     _buildFish() {
-      const vs = `${this._precGLSL()}
+      const vs = `
         ${this._normalHelperGLSL()}
         attribute vec3 aPos;
         attribute vec3 aNormal;
@@ -1820,7 +2119,7 @@
           gl_Position = uProjView * wp;
         }
       `;
-      const fs = `${this._precGLSL()}
+      const fs = `
         varying vec3 vWPos;
         varying vec3 vWNorm;
         varying vec3 vLNorm;
@@ -1851,11 +2150,11 @@
           gl_FragColor = vec4(applyBeerFog(lit, vWPos), 1.0);
         }
       `;
-      return this._link(vs, fs);
+      return this._link("fish", vs, fs, ["aPos", "aNormal", "aUv"]);
     }
 
     _buildKelp() {
-      const vs = `${this._precGLSL()}
+      const vs = `
         ${this._normalHelperGLSL()}
         attribute vec3 aPos;
         attribute vec3 aNormal;
@@ -1881,7 +2180,7 @@
           gl_Position = uProjView * wp;
         }
       `;
-      const fs = `${this._precGLSL()}
+      const fs = `
         varying vec3 vWPos;
         varying vec3 vWNorm;
         varying vec2 vUv;
@@ -1906,11 +2205,11 @@
           gl_FragColor = vec4(applyBeerFog(lit, vWPos), 1.0);
         }
       `;
-      return this._link(vs, fs);
+      return this._link("kelp", vs, fs, ["aPos", "aNormal", "aUv"]);
     }
 
     _buildJelly() {
-      const vs = `${this._precGLSL()}
+      const vs = `
         ${this._normalHelperGLSL()}
         attribute vec3 aPos;
         attribute vec3 aNormal;
@@ -1941,7 +2240,7 @@
           gl_Position = uProjView * wp;
         }
       `;
-      const fs = `${this._precGLSL()}
+      const fs = `
         varying vec3 vWPos;
         varying vec3 vWNorm;
         varying float vY;
@@ -1960,16 +2259,16 @@
           float glow = 0.65 + 0.35 * sin(uTime * 3.0 + uPhase + vY * 2.0);
           vec3 col = mix(uColor, uRimColor, fres) * (0.9 + glow * 0.55);
           float dist = length(toCam);
-          vec3 fogged = mix(uFogColor, col, clamp(exp(-dist * uFogDensity), 0.0, 1.0));
+          vec3 fogged = mix(uFogColor, col, clamp(exp(-dist * uFogDensity), vec3(0.0), vec3(1.0)));
           float alpha = vY > -0.1 ? clamp(0.28 + fres * 0.68, 0.0, 0.92) : 0.48;
           gl_FragColor = vec4(fogged, alpha);
         }
       `;
-      return this._link(vs, fs);
+      return this._link("jelly", vs, fs, ["aPos", "aNormal", "aUv"]);
     }
 
     _buildFX() {
-      const vs = `${this._precGLSL()}
+      const vs = `
         ${this._normalHelperGLSL()}
         attribute vec3 aPos;
         attribute vec3 aNormal;
@@ -1987,7 +2286,7 @@
           gl_Position = uProjView * wp;
         }
       `;
-      const fs = `${this._precGLSL()}
+      const fs = `
         varying vec2 vUv;
         varying vec3 vWNorm;
         varying vec3 vWPos;
@@ -2014,11 +2313,11 @@
           gl_FragColor = vec4(uColor, clamp(a, 0.0, 1.0));
         }
       `;
-      return this._link(vs, fs);
+      return this._link("fx", vs, fs, ["aPos", "aNormal", "aUv"]);
     }
 
     _buildPoints() {
-      const vs = `${this._precGLSL()}
+      const vs = `
         attribute vec3 aPos;
         attribute float aSize;
         uniform mat4 uProjView;
@@ -2030,7 +2329,7 @@
           gl_PointSize = clamp(aSize * uPointScale / d, 1.5, 42.0);
         }
       `;
-      const fs = `${this._precGLSL()}
+      const fs = `
         uniform sampler2D uSprite;
         uniform vec3 uColor;
         uniform float uAlpha;
@@ -2040,11 +2339,11 @@
           gl_FragColor = vec4(uColor * s.rgb, s.a * uAlpha);
         }
       `;
-      return this._link(vs, fs);
+      return this._link("points", vs, fs, ["aPos", "aSize"]);
     }
 
     _buildPost() {
-      const vs = `${this._precGLSL()}
+      const vs = `
         attribute vec3 aPos;
         varying vec2 vUv;
         void main() {
@@ -2052,7 +2351,7 @@
           gl_Position = vec4(aPos.xy, 0.0, 1.0);
         }
       `;
-      const fs = `${this._precGLSL()}
+      const fs = `
         varying vec2 vUv;
         uniform sampler2D uScene;
         uniform vec2 uTexel;
@@ -2062,24 +2361,24 @@
         uniform float uDepthNorm;
 
         vec3 aces(vec3 x) {
-          return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+          return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3(0.0), vec3(1.0));
         }
 
         void main() {
-          vec2 dir = vUv - 0.5;
+          vec2 dir = vUv - vec2(0.5);
           float r2 = dot(dir, dir);
           float ca = (0.0014 + uBoostAmt * 0.006 + uHitAmt * 0.008) * (0.35 + r2 * 2.2);
           vec2 off = dir * ca;
           vec3 col;
-          col.r = texture2D(uScene, clamp(vUv + off, 0.001, 0.999)).r;
-          col.g = texture2D(uScene, clamp(vUv, 0.001, 0.999)).g;
-          col.b = texture2D(uScene, clamp(vUv - off, 0.001, 0.999)).b;
+          col.r = texture2D(uScene, clamp(vUv + off, vec2(0.001), vec2(0.999))).r;
+          col.g = texture2D(uScene, clamp(vUv, vec2(0.001), vec2(0.999))).g;
+          col.b = texture2D(uScene, clamp(vUv - off, vec2(0.001), vec2(0.999))).b;
 
           vec3 bloom = vec3(0.0);
-          bloom += max(texture2D(uScene, clamp(vUv + vec2(uTexel.x * 3.0, 0.0), 0.0, 1.0)).rgb - 0.65, 0.0);
-          bloom += max(texture2D(uScene, clamp(vUv - vec2(uTexel.x * 3.0, 0.0), 0.0, 1.0)).rgb - 0.65, 0.0);
-          bloom += max(texture2D(uScene, clamp(vUv + vec2(0.0, uTexel.y * 3.0), 0.0, 1.0)).rgb - 0.65, 0.0);
-          bloom += max(texture2D(uScene, clamp(vUv - vec2(0.0, uTexel.y * 3.0), 0.0, 1.0)).rgb - 0.65, 0.0);
+          bloom += max(texture2D(uScene, clamp(vUv + vec2(uTexel.x * 3.0, 0.0), vec2(0.0), vec2(1.0))).rgb - vec3(0.65), vec3(0.0));
+          bloom += max(texture2D(uScene, clamp(vUv - vec2(uTexel.x * 3.0, 0.0), vec2(0.0), vec2(1.0))).rgb - vec3(0.65), vec3(0.0));
+          bloom += max(texture2D(uScene, clamp(vUv + vec2(0.0, uTexel.y * 3.0), vec2(0.0), vec2(1.0))).rgb - vec3(0.65), vec3(0.0));
+          bloom += max(texture2D(uScene, clamp(vUv - vec2(0.0, uTexel.y * 3.0), vec2(0.0), vec2(1.0))).rgb - vec3(0.65), vec3(0.0));
           col += bloom * 0.14;
 
           float vig = 1.0 - r2 * (0.42 + uDepthNorm * 0.18 + uBoostAmt * 0.22);
@@ -2088,7 +2387,7 @@
           gl_FragColor = vec4(col, 1.0);
         }
       `;
-      return this._link(vs, fs);
+      return this._link("post", vs, fs, ["aPos"]);
     }
   }
 
@@ -3659,8 +3958,8 @@
   }
 
   /* =========================================================================
-   * 10. GameApp — WebGL Render-to-Texture Post-FX, Combat Loop, Explosions,
-   *     Twin Bubble Wakes, Living Ecosystem & Pinpoint 3D Targeting HUD
+   * 10. GameApp — Auto-Probing WebGL 2/1 Engine, Post-FX Self-Test,
+   *     Combat Loop, Living Ecosystem & Pinpoint 3D Targeting HUD
    * ========================================================================= */
   class GameApp {
     constructor() {
@@ -3668,19 +3967,42 @@
       this.hudCanvas = document.getElementById("hud-canvas");
       this.hctx = this.hudCanvas.getContext("2d");
 
-      this.gl = this.canvas.getContext("webgl2", { antialias: true, alpha: false }) ||
-                this.canvas.getContext("webgl", { antialias: true, alpha: false }) ||
-                this.canvas.getContext("experimental-webgl", { antialias: true, alpha: false });
+      const ctxOpts = { antialias: true, alpha: false, depth: true, stencil: false };
+      const probes = [
+        _probeGLContext("webgl2", ctxOpts),
+        _probeGLContext("webgl", ctxOpts),
+        _probeGLContext("experimental-webgl", ctxOpts)
+      ];
+      this.probeSummary = probes.map((p) => `${p.ctxType}:ok=${p.ok},sh=${!!p.shaderOk},m=${p.mode || "none"},sum=${p.clearSum},err=${p.glErr}`).join(" ; ");
+      const bestProbe = probes.find((p) => p.ok) || probes.find((p) => p.shaderOk) || probes.find((p) => p.glErr !== -1);
+      const tryOrder = bestProbe
+        ? [bestProbe.ctxType, ...["webgl2", "webgl", "experimental-webgl"].filter((t) => t !== bestProbe.ctxType)]
+        : ["webgl2", "webgl", "experimental-webgl"];
+
+      this.gl = null;
+      this.ctxType = "none";
+      for (const ct of tryOrder) {
+        try {
+          const ctx = this.canvas.getContext(ct, ctxOpts);
+          if (ctx) { this.gl = ctx; this.ctxType = ct; break; }
+        } catch (_) {}
+      }
       if (!this.gl) {
         document.getElementById("webgl-error").style.display = "flex";
         return;
       }
 
+      this.isWebGL2 = (this.ctxType === "webgl2");
+      this.preferredShaderMode = (bestProbe && bestProbe.ctxType === this.ctxType) ? bestProbe.mode : null;
       this.gl.clearColor(0.004, 0.025, 0.06, 1.0);
       this._attribEnabled = null;
+      this._hasSized = false;
+      this._renderVerified = false;
+      this._postDisabledByCheck = false;
+      this._runtimeErrorShown = false;
 
       this.textures = new ProceduralTextures(this.gl);
-      this.shaders = new ShaderLibrary(this.gl);
+      this.shaders = new ShaderLibrary(this.gl, this.isWebGL2, this.preferredShaderMode);
       this.meshes = new MeshFactory(this.gl);
       this.audio = new SonarAudio();
       this.pads = new GamepadHub();
@@ -3773,16 +4095,57 @@
       this._syncLabControls();
       this._buildLabButtons();
       this._resetRun();
-      this._resize();
-      window.addEventListener("resize", () => this._resize());
-      this.canvas.addEventListener("webglcontextlost", (e) => e.preventDefault());
+      this._resize(true);
+      window.addEventListener("resize", () => this._resize(false));
+      if (typeof ResizeObserver !== "undefined") {
+        const root = document.getElementById("app-root");
+        if (root) {
+          this._ro = new ResizeObserver(() => this._resize(false));
+          this._ro.observe(root);
+        }
+      }
+      this.canvas.addEventListener("webglcontextlost", (e) => {
+        e.preventDefault();
+        showDiag("WebGL context lost. Try reloading the page or closing heavy GPU tabs.");
+      });
+      this.canvas.addEventListener("webglcontextrestored", () => {
+        const el = document.getElementById("diag-badge");
+        if (el) el.style.display = "none";
+        this._renderVerified = false;
+        this._resize(true);
+      });
 
       this.lastTs = performance.now();
       requestAnimationFrame((ts) => this._loop(ts));
     }
 
+    _unbindTextureUnits() {
+      const gl = this.gl;
+      for (let u = 0; u < 3; u++) {
+        gl.activeTexture(gl.TEXTURE0 + u);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+      }
+      gl.activeTexture(gl.TEXTURE0);
+    }
+
+    _drainGLErrors() {
+      const gl = this.gl;
+      for (let i = 0; i < 8; i++) {
+        if (gl.getError() === gl.NO_ERROR) break;
+      }
+    }
+
+    _markErr(trace, tag) {
+      if (!trace) return;
+      const e = this.gl.getError();
+      if (e !== this.gl.NO_ERROR) trace.push(`${tag}:${e}`);
+    }
+
     _rebuildFBO(w, h) {
       const gl = this.gl;
+      this._unbindTextureUnits();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, null);
       if (this.fbo) gl.deleteFramebuffer(this.fbo);
       if (this.fboTex) gl.deleteTexture(this.fboTex);
       if (this.fboDepth) gl.deleteRenderbuffer(this.fboDepth);
@@ -3792,15 +4155,18 @@
       this.fboW = Math.max(1, Math.floor(w));
       this.fboH = Math.max(1, Math.floor(h));
       this.usePost = false;
-      if (!this.shaders.programs.post.valid) return;
+
+      if (this._postDisabledByCheck || !this.shaders.programs.post.valid || w < 16 || h < 16) return;
+
       let tex = null, rb = null, fbo = null;
       try {
         const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 2048;
         const maxRb = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || maxTex;
-        const tw = clamp(Math.floor(w), 1, Math.min(maxTex, maxRb));
-        const th = clamp(Math.floor(h), 1, Math.min(maxTex, maxRb));
+        const tw = clamp(Math.floor(w), 16, Math.min(maxTex, maxRb));
+        const th = clamp(Math.floor(h), 16, Math.min(maxTex, maxRb));
 
         tex = gl.createTexture();
+        gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, tex);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, tw, th, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -3818,7 +4184,10 @@
         gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb);
 
         const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        gl.bindRenderbuffer(gl.RENDERBUFFER, null);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
         if (status === gl.FRAMEBUFFER_COMPLETE) {
           this.fbo = fbo;
           this.fboTex = tex;
@@ -3832,6 +4201,9 @@
           gl.deleteRenderbuffer(rb);
         }
       } catch (_) {
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         if (fbo) gl.deleteFramebuffer(fbo);
         if (tex) gl.deleteTexture(tex);
         if (rb) gl.deleteRenderbuffer(rb);
@@ -3839,18 +4211,28 @@
       }
     }
 
-    _resize() {
+    _getViewSize() {
+      const w = Math.max(1, Math.floor(this.canvas.clientWidth || window.innerWidth || 1));
+      const h = Math.max(1, Math.floor(this.canvas.clientHeight || window.innerHeight || 1));
+      return { w, h };
+    }
+
+    _resize(force = false) {
       const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
-      const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
-      this.canvas.width = Math.max(1, Math.floor(w * dpr));
-      this.canvas.height = Math.max(1, Math.floor(h * dpr));
-      this.hudCanvas.width = Math.max(1, Math.floor(w * dpr));
-      this.hudCanvas.height = Math.max(1, Math.floor(h * dpr));
+      const { w, h } = this._getViewSize();
+      const pw = Math.max(1, Math.floor(w * dpr));
+      const ph = Math.max(1, Math.floor(h * dpr));
+      if (!force && this._hasSized && this.canvas.width === pw && this.canvas.height === ph) return;
+      this._hasSized = true;
+      this.canvas.width = pw;
+      this.canvas.height = ph;
+      this.hudCanvas.width = pw;
+      this.hudCanvas.height = ph;
       if (this.hctx) this.hctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       this.aspect = w / h;
-      this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+      this.gl.viewport(0, 0, this.gl.drawingBufferWidth || pw, this.gl.drawingBufferHeight || ph);
       m4Perspective(this.mProj, this.fov * Math.PI / 180, this.aspect, 0.5, 420);
-      this._rebuildFBO(this.canvas.width, this.canvas.height);
+      this._rebuildFBO(this.gl.drawingBufferWidth || pw, this.gl.drawingBufferHeight || ph);
     }
 
     _makePlayer(idx) {
@@ -4162,7 +4544,7 @@
         }
       });
       window.addEventListener("mousedown", (e) => {
-        if (e.target && e.target.closest && e.target.closest("button, aside, .modal-box, .title-block")) return;
+        if (e.target && e.target.closest && e.target.closest("button, aside, .modal-box, .title-block, #diag-badge")) return;
         this.audio.unlock();
         this.inputDevice = "kb";
         if (e.button === 0) this.mouse.leftDown = true;
@@ -4291,7 +4673,7 @@
       const cy = m[1] * wx + m[5] * wy + m[9] * wz + m[13];
       const cw = m[3] * wx + m[7] * wy + m[11] * wz + m[15];
       if (cw <= 0.15) return null;
-      const w = window.innerWidth, h = window.innerHeight;
+      const { w, h } = this._getViewSize();
       return {
         x: (cx / cw * 0.5 + 0.5) * w,
         y: (1 - (cy / cw * 0.5 + 0.5)) * h,
@@ -4355,76 +4737,85 @@
     }
 
     _loop(ts) {
-      const dt = Math.max(0.001, Math.min((ts - this.lastTs) / 1000, 0.05));
-      this.lastTs = ts;
-      this.time += dt;
+      try {
+        const now = Number.isFinite(ts) ? ts : performance.now();
+        const dt = Math.max(0.001, Math.min((now - this.lastTs) / 1000, 0.05));
+        this.lastTs = now;
+        this.time += dt;
 
-      this.pads.getPads();
-      const p1In = this.pads.poll(0);
-      const p2In = this.pads.poll(1);
-      this.pads.updateBadges();
-      this._updateLabUI(p1In);
+        this.pads.getPads();
+        const p1In = this.pads.poll(0);
+        const p2In = this.pads.poll(1);
+        this.pads.updateBadges();
+        this._updateLabUI(p1In);
 
-      if (this.menuPadLock > 0) this.menuPadLock = Math.max(0, this.menuPadLock - dt);
-      if (p1In.hasActivity || p2In.hasActivity) {
-        this.inputDevice = "pad";
-        this.audio.unlock();
-      }
+        if (this.menuPadLock > 0) this.menuPadLock = Math.max(0, this.menuPadLock - dt);
+        if (p1In.hasActivity || p2In.hasActivity) {
+          this.inputDevice = "pad";
+          this.audio.unlock();
+        }
 
-      const usePadStrip = this.inputDevice === "pad" && (p1In.connected || p2In.connected);
-      const stripKey = usePadStrip ? `pad:${this.pads.layout}:${this.pads.preset}:${this.pads.ACTIONS.map((a) => this.pads.getActionLabel(a.id, false)).join(",")}` : "kb";
-      if (stripKey !== this._lastStripKey) {
-        this._lastStripKey = stripKey;
-        const stripEl = document.getElementById("ctrl-strip");
-        if (stripEl) stripEl.innerHTML = this.pads.getControlStripMarkup(usePadStrip);
-      }
+        const usePadStrip = this.inputDevice === "pad" && (p1In.connected || p2In.connected);
+        const stripKey = usePadStrip ? `pad:${this.pads.layout}:${this.pads.preset}:${this.pads.ACTIONS.map((a) => this.pads.getActionLabel(a.id, false)).join(",")}` : "kb";
+        if (stripKey !== this._lastStripKey) {
+          this._lastStripKey = stripKey;
+          const stripEl = document.getElementById("ctrl-strip");
+          if (stripEl) stripEl.innerHTML = this.pads.getControlStripMarkup(usePadStrip);
+        }
 
-      if (!this.pads.capturingAction) {
-        if (p1In.lab) this.toggleLab();
-        if (this.state === "playing" && (p1In.pause || p2In.pause)) {
-          this.togglePause();
-        } else if (!this.labOpen && this.menuPadLock <= 0) {
-          if (this.state === "title") {
-            const stickDir = p1In.mx < -0.55 || p1In.dpadL ? -1 : (p1In.mx > 0.55 || p1In.dpadR ? 1 : 0);
-            if (stickDir !== 0 && stickDir !== this.menuStickDir) {
-              this.mode = stickDir < 0 ? "1p" : "2p";
-              document.getElementById("mode-1p").classList.toggle("active", this.mode === "1p");
-              document.getElementById("mode-2p").classList.toggle("active", this.mode === "2p");
-              this.pads.rumble(0, 0.14, 0.1, 35);
+        if (!this.pads.capturingAction) {
+          if (p1In.lab) this.toggleLab();
+          if (this.state === "playing" && (p1In.pause || p2In.pause)) {
+            this.togglePause();
+          } else if (!this.labOpen && this.menuPadLock <= 0) {
+            if (this.state === "title") {
+              const stickDir = p1In.mx < -0.55 || p1In.dpadL ? -1 : (p1In.mx > 0.55 || p1In.dpadR ? 1 : 0);
+              if (stickDir !== 0 && stickDir !== this.menuStickDir) {
+                this.mode = stickDir < 0 ? "1p" : "2p";
+                document.getElementById("mode-1p").classList.toggle("active", this.mode === "1p");
+                document.getElementById("mode-2p").classList.toggle("active", this.mode === "2p");
+                this.pads.rumble(0, 0.14, 0.1, 35);
+              }
+              this.menuStickDir = stickDir;
+              if (p1In.confirm) this.startDive();
+            } else if (this.state === "paused") {
+              if (p1In.confirm || p2In.confirm) this.togglePause();
+            } else if (this.state === "summary") {
+              if (p1In.confirm) this.startDive();
             }
-            this.menuStickDir = stickDir;
-            if (p1In.confirm) this.startDive();
-          } else if (this.state === "paused") {
-            if (p1In.confirm || p2In.confirm) this.togglePause();
-          } else if (this.state === "summary") {
-            if (p1In.confirm) this.startDive();
           }
         }
-      }
 
-      const p0 = this.players[0];
-      let scroll = 14;
+        const p0 = this.players[0];
+        let scroll = 14;
 
-      if (this.state === "playing") {
-        scroll = this._updateGame(dt, [p1In, p2In]);
-      } else {
-        this.env.update(dt, 14);
-        if (p0) {
-          p0.x = Math.sin(this.time * 0.42) * 5.2;
-          p0.y = -1.1 + Math.cos(this.time * 0.58) * 1.8;
-          p0.bank = -Math.cos(this.time * 0.42) * 0.24;
-          p0.pitch = -Math.sin(this.time * 0.58) * 0.1;
-          p0.targetWorld = [p0.x, p0.y, -48];
-          this._emitWake(p0, dt);
+        if (this.state === "playing") {
+          scroll = this._updateGame(dt, [p1In, p2In]);
+        } else {
+          this.env.update(dt, 14);
+          if (p0) {
+            p0.x = Math.sin(this.time * 0.42) * 5.2;
+            p0.y = -1.1 + Math.cos(this.time * 0.58) * 1.8;
+            p0.bank = -Math.cos(this.time * 0.42) * 0.24;
+            p0.pitch = -Math.sin(this.time * 0.58) * 0.1;
+            p0.targetWorld = [p0.x, p0.y, -48];
+            this._emitWake(p0, dt);
+          }
+          this._updateCamera(dt, false);
+          this.boostAmt = lerp(this.boostAmt, 0, 0.1);
         }
-        this._updateCamera(dt, false);
-        this.boostAmt = lerp(this.boostAmt, 0, 0.1);
-      }
 
-      this.life.update(dt, scroll, p0, this.bullets, this.time);
-      this._updateParticles(dt, scroll);
-      this._render();
-      requestAnimationFrame((t) => this._loop(t));
+        this.life.update(dt, scroll, p0, this.bullets, this.time);
+        this._updateParticles(dt, scroll);
+        this._render();
+      } catch (err) {
+        if (!this._runtimeErrorShown) {
+          this._runtimeErrorShown = true;
+          showDiag(`RUNTIME ERROR: ${err && err.message ? err.message : String(err)}`);
+        }
+      } finally {
+        requestAnimationFrame((t) => this._loop(t));
+      }
     }
 
     _updateCamera(dt, isPlaying) {
@@ -4619,6 +5010,7 @@
 
       this._updateCamera(dt, true);
 
+      const { w: viewW, h: viewH } = this._getViewSize();
       for (let i = 0; i < this.players.length; i++) {
         const p = this.players[i];
         if (p.hp <= 0) continue;
@@ -4640,8 +5032,8 @@
           p.targetWorld[2] = lerp(p.targetWorld[2], aheadZ, 0.22);
           const sc = this._projectToScreen(p.targetWorld[0], p.targetWorld[1], p.targetWorld[2]);
           if (sc) {
-            p.aimNdcX = (sc.x / Math.max(1, window.innerWidth)) * 2 - 1;
-            p.aimNdcY = -((sc.y / Math.max(1, window.innerHeight)) * 2 - 1);
+            p.aimNdcX = (sc.x / viewW) * 2 - 1;
+            p.aimNdcY = -((sc.y / viewH) * 2 - 1);
           }
         }
 
@@ -5063,33 +5455,48 @@
       gl.drawArrays(gl.POINTS, 0, count);
     }
 
-    _render() {
+    _sampleScreenBrightness() {
       const gl = this.gl;
-      if (gl.isContextLost && gl.isContextLost()) return;
-      this.biome = this.env.getBiomeUniforms(this.depth);
-
-      if (this.state !== "playing") {
-        m4LookAt(this.mView, this.camPos, this.camTarget, this.camUp);
-        m4Mul(this.mProjView, this.mProj, this.mView);
+      const dw = gl.drawingBufferWidth || this.canvas.width;
+      const dh = gl.drawingBufferHeight || this.canvas.height;
+      if (dw < 16 || dh < 16) return { sum: 999, px: [0, 0, 0, 255] };
+      try { gl.finish(); } catch (_) {}
+      const px = new Uint8Array(4);
+      let maxSum = -1;
+      let bestPx = [0, 0, 0, 0];
+      const pts = [[0.5, 0.82], [0.18, 0.82], [0.82, 0.82], [0.5, 0.5]];
+      for (const [fx, fy] of pts) {
+        const x = clamp(Math.floor(dw * fx), 0, dw - 1);
+        const y = clamp(Math.floor(dh * fy), 0, dh - 1);
+        gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        const s = px[0] + px[1] + px[2];
+        if (s > maxSum) { maxSum = s; bestPx = [px[0], px[1], px[2], px[3]]; }
       }
+      return { sum: Math.max(0, maxSum), px: bestPx };
+    }
 
-      const p0 = this.players[0];
-      if (p0) {
-        this.lightPos0 = [p0.x - 1.15, p0.y, p0.z - 3.6];
-        this.lightPos1 = [p0.x + 1.15, p0.y, p0.z - 3.6];
-        const aimDir = this._getAimDir(p0);
-        this.lightDir0 = aimDir;
-        this.lightDir1 = aimDir;
-      }
-
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.usePost ? this.fbo : null);
-      gl.viewport(0, 0, this.usePost ? this.fboW : this.canvas.width, this.usePost ? this.fboH : this.canvas.height);
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      gl.disable(gl.DEPTH_TEST);
-      gl.disable(gl.CULL_FACE);
-
+    _renderScenePass(toFbo, trace = null) {
+      const gl = this.gl;
       const m = this.meshes.meshes;
       const tex = this.textures.textures;
+      const dw = gl.drawingBufferWidth || this.canvas.width;
+      const dh = gl.drawingBufferHeight || this.canvas.height;
+
+      this._unbindTextureUnits();
+      this._markErr(trace, "unbind");
+      gl.bindFramebuffer(gl.FRAMEBUFFER, toFbo ? this.fbo : null);
+      this._markErr(trace, "fbo");
+      gl.viewport(0, 0, toFbo ? this.fboW : dw, toFbo ? this.fboH : dh);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.colorMask(true, true, true, true);
+      gl.depthMask(true);
+      gl.clearColor(0.004, 0.025, 0.06, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      this._markErr(trace, "clear");
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.CULL_FACE);
+      gl.disable(gl.BLEND);
+      this._markErr(trace, "state0");
 
       // 1. Background Ocean Gradient + Snell's Window
       const bg = this.shaders.programs.bg;
@@ -5102,6 +5509,7 @@
         gl.uniform3fv(bg.u.uRayColor, this.biome.ray);
         gl.uniform1f(bg.u.uAspect, this.aspect);
         this._drawMesh(bg, m.quad);
+        this._markErr(trace, "bg");
       }
 
       gl.enable(gl.DEPTH_TEST);
@@ -5164,6 +5572,7 @@
           gl.uniform3fv(rk.u.uTint, [0.35, 0.34, 0.38]);
           gl.drawElements(gl.TRIANGLES, m.vent.count, gl.UNSIGNED_SHORT, 0);
         }
+        this._markErr(trace, "rock");
       }
 
       // 3. Object PBR Pass: Wrecks, Corals, Enemies, Boss, Calibration Gates
@@ -5238,6 +5647,7 @@
           gl.uniform3fv(pbr.u.uEmissive, [0.22, 0.95, 0.65]);
           this._drawMesh(pbr, m.ring);
         }
+        this._markErr(trace, "pbr");
       }
 
       // 4. Living Ocean Ecosystem
@@ -5313,6 +5723,7 @@
           gl.uniform1f(fp.u.uPhase, 0);
           this._drawMesh(fp, m.whale);
         }
+        this._markErr(trace, "fish");
       }
 
       // 5. Giant Kelp Forest & Lacy Gorgonian Sea Fans
@@ -5341,12 +5752,14 @@
           gl.uniform1f(kp.u.uPhase, sf.phase);
           gl.drawElements(gl.TRIANGLES, m.seaFan.count, gl.UNSIGNED_SHORT, 0);
         }
+        this._markErr(trace, "kelp");
       }
 
       // 6. Upgraded DSV-09 Nautilus Submarine(s)
       for (const p of this.players) {
         if (p.hp > 0) this.subRenderer.draw(p, this.time);
       }
+      this._markErr(trace, "sub");
 
       // 7. Bioluminescent Translucent Jellyfish
       gl.enable(gl.BLEND);
@@ -5369,6 +5782,7 @@
           gl.uniform3fv(jp.u.uRimColor, j.palette.rim);
           gl.drawElements(gl.TRIANGLES, m.jelly.count, gl.UNSIGNED_SHORT, 0);
         }
+        this._markErr(trace, "jelly");
       }
 
       // 8. Additive Volumetric Pass: 3D God-Ray Shafts, Plasma Bolts, Explosions
@@ -5432,6 +5846,7 @@
           gl.uniform1f(fx.u.uAlpha, (1 - f) * 0.72);
           this._drawMesh(fx, m.ring);
         }
+        this._markErr(trace, "fx");
       }
 
       // 9. Point Sprites: Marine Snow, Seabed Bubbles, Pump-Jet Wake Bubbles & Sparks
@@ -5464,17 +5879,51 @@
           }
           this._drawPointList(pts, this.sparkPosBuf, this.sparkSizeBuf, pos, sz, n, tex.mote, [1.0, 0.78, 0.35], 0.95, 280);
         }
+        this._markErr(trace, "points");
       }
 
       gl.depthMask(true);
       gl.disable(gl.BLEND);
+    }
+
+    _render() {
+      const gl = this.gl;
+      if (gl.isContextLost && gl.isContextLost()) return;
+      this._resize(false);
+      this.biome = this.env.getBiomeUniforms(this.depth);
+
+      if (this.state !== "playing") {
+        m4LookAt(this.mView, this.camPos, this.camTarget, this.camUp);
+        m4Mul(this.mProjView, this.mProj, this.mView);
+      }
+
+      const p0 = this.players[0];
+      if (p0) {
+        this.lightPos0 = [p0.x - 1.15, p0.y, p0.z - 3.6];
+        this.lightPos1 = [p0.x + 1.15, p0.y, p0.z - 3.6];
+        const aimDir = this._getAimDir(p0);
+        this.lightDir0 = aimDir;
+        this.lightDir1 = aimDir;
+      }
+
+      const needCheck = !this._renderVerified &&
+        (gl.drawingBufferWidth || this.canvas.width) >= 32 &&
+        (gl.drawingBufferHeight || this.canvas.height) >= 32;
+      const errTrace = needCheck ? [] : null;
+      if (needCheck) this._drainGLErrors();
+
+      const usePostNow = this.usePost && this.shaders.programs.post.valid && !!this.fbo && !!this.fboTex;
+      this._renderScenePass(usePostNow, errTrace);
 
       // 10. Post-Process Composite Pass (Bloom + Chromatic Aberration + Boost Warp + ACES)
       const post = this.shaders.programs.post;
-      if (this.usePost && post.valid) {
+      if (usePostNow) {
+        const dw = gl.drawingBufferWidth || this.canvas.width;
+        const dh = gl.drawingBufferHeight || this.canvas.height;
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+        gl.viewport(0, 0, dw, dh);
         gl.disable(gl.DEPTH_TEST);
+        gl.disable(gl.BLEND);
         gl.useProgram(post.prog);
         this._bindTex(post.u.uScene, this.fboTex, 0);
         gl.uniform2f(post.u.uTexel, 1 / Math.max(1, this.fboW), 1 / Math.max(1, this.fboH));
@@ -5482,7 +5931,38 @@
         gl.uniform1f(post.u.uBoostAmt, this.boostAmt);
         gl.uniform1f(post.u.uHitAmt, this.hitAmt);
         gl.uniform1f(post.u.uDepthNorm, this.biome.dNorm);
-        this._drawMesh(post, m.quad);
+        this._drawMesh(post, this.meshes.meshes.quad);
+        this._unbindTextureUnits();
+        this._markErr(errTrace, "post");
+      }
+
+      // One-time self-test: auto-fall back to direct rendering if FBO/post yields blank pixels
+      if (needCheck) {
+        this._renderVerified = true;
+        let sample = this._sampleScreenBrightness();
+        this._markErr(errTrace, "readPixels");
+        if (usePostNow && (sample.sum < 12 || errTrace.length > 0)) {
+          this.usePost = false;
+          this._postDisabledByCheck = true;
+          this._drainGLErrors();
+          const directTrace = [];
+          this._renderScenePass(false, directTrace);
+          sample = this._sampleScreenBrightness();
+          this._markErr(directTrace, "readPixels");
+          errTrace.push("fallbackDirect", ...directTrace);
+        }
+        if (sample.sum < 12 || this.shaders.errors.length > 0) {
+          const safeGet = (p) => { try { return String(gl.getParameter(p) || "?"); } catch (_) { return "?"; } };
+          const parts = [
+            `WebGL diagnostic — ctx: ${this.ctxType} | mode: ${this.shaders.activeMode} | buf: ${gl.drawingBufferWidth}x${gl.drawingBufferHeight} | sampleSum: ${sample.sum} px=[${sample.px.join(",")}] | post: ${this.usePost ? "on" : "off"}`,
+            `gpu: ${safeGet(gl.RENDERER)} | ver: ${safeGet(gl.VERSION)} | glsl: ${safeGet(gl.SHADING_LANGUAGE_VERSION)}`,
+            `probes: ${this.probeSummary}`
+          ];
+          if (errTrace.length > 0) parts.push(`glErrTrace: ${errTrace.join(", ")}`);
+          if (this.shaders.firstFailInfo) parts.push(this.shaders.firstFailInfo);
+          if (this.shaders.errors.length > 0) parts.push(...this.shaders.errors.slice(0, 3));
+          showDiag(parts.join("\n"));
+        }
       }
 
       this._renderHUDCanvas();
@@ -5491,7 +5971,7 @@
     _renderHUDCanvas() {
       const g = this.hctx;
       if (!g) return;
-      const w = window.innerWidth, h = window.innerHeight;
+      const { w, h } = this._getViewSize();
       g.clearRect(0, 0, w, h);
       if (this.state !== "playing") return;
 
@@ -5586,7 +6066,12 @@
 
   let app = null;
   function boot() {
-    if (!app) app = new GameApp();
+    if (app) return;
+    try {
+      app = new GameApp();
+    } catch (err) {
+      showDiag(`BOOT ERROR: ${err && err.message ? err.message : String(err)}`);
+    }
   }
   if (document.readyState === "loading") {
     window.addEventListener("DOMContentLoaded", boot);
